@@ -1,0 +1,15 @@
+# Theme for the deployed app (Streamlit Community Cloud picks this up).
+[theme]
+primaryColor = "#1f6feb"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f6fb"
+textColor = "#1c2128"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# Hide the top-right developer toolbar (the "Deploy" button + dev menu) so it
+# doesn't take space. "minimal" = essentials only; "viewer" hides even more.
+toolbarMode = "minimal"

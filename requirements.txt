@@ -1,0 +1,20 @@
+# ---------------------------------------------------------------------------
+# CORE TOOLKIT — requires NOTHING beyond the Python 3.8+ standard library.
+# trial_planner.py / syslevel.py / mu_mimo.py / selftest.py all run as-is.
+# Charts are emitted as self-contained SVG, so matplotlib is not needed.
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# GUI (optional) — the Streamlit dashboard app.py.
+# Install with:  python -m pip install -r requirements.txt
+# Streamlit pulls in pandas + altair automatically.
+# ---------------------------------------------------------------------------
+streamlit>=1.40
+
+# PDF report export (report.py / the GUI "Full PDF report" button).
+# Pure-Python, no system libraries.
+fpdf2>=2.7
+
+# Optional (only if you want PNG/interactive matplotlib plots instead of SVG):
+# matplotlib>=3.5
+# numpy>=1.21

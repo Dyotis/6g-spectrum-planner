@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Generated outputs (charts, CSV, PDF)
+output/
+
+# Local run logs / temp
+.applog.txt
+.apperr.txt
+.stlog.txt
+.sterr.txt
+_smoke*.py
+_verify.py
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Internal project memory / notes — DO NOT publish
+.claude/
+
+# Exclude ALL markdown except the public README.md
+*.md
+!/README.md
+
+# Secrets / sensitive — never publish
+.env
+.env.*
+*.key
+*.pem
+*.p12
+secrets.toml
+.streamlit/secrets.toml
+*.secret
+credentials*.json
+token*.json
+config.local.*
