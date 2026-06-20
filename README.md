@@ -21,9 +21,11 @@ the bands under study at WRC-23/WRC-27.
 
 ## ▶ Live demo
 
-`https://<your-app>.streamlit.app`  ← deploy in 2 minutes (see **Deploy** below)
+**→ [6g-spectrum-planner.streamlit.app](https://6g-spectrum-planner.streamlit.app/)**
 
-*(add a screenshot or GIF here after first deploy — `docs/screenshot.png`)*
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://6g-spectrum-planner.streamlit.app/)
+
+*(tip: add a screenshot or GIF here — `docs/screenshot.png`)*
 
 ---
 
