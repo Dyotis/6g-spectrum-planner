@@ -18,6 +18,11 @@ Model (zero-forcing massive MIMO, first-order, citeable):
   K=1). Inter-cell interference held at the system-level value (neighbours also
   do MU, so their *total* radiated interference is ~unchanged) - documented.
 
+  Pilot contamination: cells reusing the same uplink pilots inject coherent
+  interference that does NOT vanish as antennas grow, so per-stream SINR
+  saturates at a ceiling (Marzetta). Modelled as a tunable ceiling from the
+  pilot reuse factor (see pc_ceiling_db); SINR_mu is capped against it.
+
 The SU baseline is the cell serving one user at its rank limit (n_layers streams).
 MU gain = best cell capacity / SU-baseline cell capacity. This is exactly the
 "MU unlocks more streams than one device's rank allows" story.
@@ -39,9 +44,32 @@ def mu_sinr_db(sinr_su_db, m, k):
     return sinr_su_db + 10.0 * math.log10((m - k + 1) / m) - 10.0 * math.log10(k)
 
 
-def cell_sum(scn, sinr_dist, m, k, mu_eff):
+def pc_ceiling_db(pilot_reuse):
+    """
+    Pilot-contamination SINR ceiling (dB) for a pilot reuse factor. Reuse 1 =
+    every cell shares the same pilots (worst contamination); higher reuse =
+    cleaner. Approx ceiling = 10 + 10*log10(reuse): the coherent interference
+    from cells reusing a pilot does NOT vanish as antennas grow, so per-stream
+    SINR saturates here (the real massive-MIMO limit, Marzetta). pilot_reuse<=0
+    disables it. Calibrate to the deployed pilot plan / measurements.
+    """
+    if pilot_reuse is None or pilot_reuse <= 0:
+        return None
+    return 10.0 + 10.0 * math.log10(pilot_reuse)
+
+
+def _apply_ceiling(sinr_db, ceiling_db):
+    """Combine an SINR with a hard ceiling (parallel, linear) so SE saturates."""
+    if ceiling_db is None:
+        return sinr_db
+    lin = 10.0 ** (sinr_db / 10.0)
+    cap = 10.0 ** (ceiling_db / 10.0)
+    return 10.0 * math.log10(1.0 / (1.0 / lin + 1.0 / cap))
+
+
+def cell_sum(scn, sinr_dist, m, k, mu_eff, pc_ceiling=None):
     eff = 1.0 if k == 1 else mu_eff
-    smu = [mu_sinr_db(s, m, k) for s in sinr_dist]
+    smu = [_apply_ceiling(mu_sinr_db(s, m, k), pc_ceiling) for s in sinr_dist]
     se_streams = [min(math.log2(1.0 + 10.0 ** (x / 10.0)), scn.se_max_per_layer)
                   for x in smu]
     mean_se = sum(se_streams) / len(se_streams)
@@ -53,11 +81,11 @@ def cell_sum(scn, sinr_dist, m, k, mu_eff):
             "cell_se": cell_se, "cell_tput_mbps": tput_mbps}
 
 
-def sweep(scn, sinr_dist, kmax, mu_eff):
+def sweep(scn, sinr_dist, kmax, mu_eff, pc_ceiling=None):
     m = scn.n_elements
     rows = []
     for k in range(1, min(kmax, m) + 1):
-        rows.append(cell_sum(scn, sinr_dist, m, k, mu_eff))
+        rows.append(cell_sum(scn, sinr_dist, m, k, mu_eff, pc_ceiling))
     return rows
 
 
@@ -123,12 +151,12 @@ def capacity_svg(scn, rows, su_k, best_k, path):
 
 
 # ------------------------------------------------------------------ main
-def run_band(band, service, isd, bf_iso, grid, kmax, mu_eff):
+def run_band(band, service, isd, bf_iso, grid, kmax, mu_eff, pilot_reuse=0):
     scn = next(s for s in build_scenarios(service)
                if s.fc_ghz == BANDS[band]["fc_ghz"])
     _sites, _heat, centre_sinr, _span = simulate(
         scn, isd, grid=grid, bf_isolation_db=bf_iso)
-    rows = sweep(scn, centre_sinr, kmax, mu_eff)
+    rows = sweep(scn, centre_sinr, kmax, mu_eff, pc_ceiling_db(pilot_reuse))
     su_row, best, gain, per_user = summarise(scn, rows)
     return scn, rows, su_row, best, gain, per_user
 
@@ -136,12 +164,14 @@ def run_band(band, service, isd, bf_iso, grid, kmax, mu_eff):
 def main():
     ap = argparse.ArgumentParser(description="MU-MIMO cell-capacity model")
     ap.add_argument("--band", choices=list(BANDS), default="upper6GHz")
-    ap.add_argument("--service", choices=["mobile", "fwa"], default="mobile")
+    ap.add_argument("--service", choices=["mobile", "fwa", "fwa_long"], default="mobile")
     ap.add_argument("--isd", type=float, default=500.0)
     ap.add_argument("--bf-isolation", type=float, default=12.0)
     ap.add_argument("--grid", type=int, default=81)
     ap.add_argument("--kmax", type=int, default=16, help="max co-scheduled streams")
     ap.add_argument("--mu-eff", type=float, default=0.75, help="MU-MIMO efficiency (CSI/precoding/scheduling)")
+    ap.add_argument("--pilot-reuse", type=float, default=3.0,
+                    help="pilot reuse factor for contamination ceiling (0 = off)")
     ap.add_argument("--compare", action="store_true", help="tabulate all bands")
     args = ap.parse_args()
 
@@ -149,10 +179,13 @@ def main():
 
     scn, rows, su_row, best, gain, per_user = run_band(
         args.band, args.service, args.isd, args.bf_isolation, args.grid,
-        args.kmax, args.mu_eff)
+        args.kmax, args.mu_eff, args.pilot_reuse)
 
+    pc = pc_ceiling_db(args.pilot_reuse)
+    pc_txt = f"{pc:.1f} dB (reuse {args.pilot_reuse:g})" if pc is not None else "off"
     print(f"\n=== MU-MIMO: {scn.name}  (M={scn.n_elements}, ISD={args.isd:.0f} m, "
-          f"bf_iso={args.bf_isolation:.0f} dB, mu_eff={args.mu_eff}) ===")
+          f"bf_iso={args.bf_isolation:.0f} dB, mu_eff={args.mu_eff}, "
+          f"pilot-contam ceiling={pc_txt}) ===")
     print(f"{'K':>3} {'medSINRmu(dB)':>14} {'SE/stream':>10} "
           f"{'cellSE(b/Hz)':>13} {'cellTput(Gbps)':>15}")
     for r in rows:
@@ -182,7 +215,7 @@ def main():
         for b in BANDS:
             s, _r, su, bst, g, pu = run_band(
                 b, args.service, args.isd, args.bf_isolation, args.grid,
-                args.kmax, args.mu_eff)
+                args.kmax, args.mu_eff, args.pilot_reuse)
             print(f"{BANDS[b]['label'][:16]:>16} {s.n_elements:>4} {bst['k']:>6} "
                   f"{bst['cell_tput_mbps']/1000.0:>9.2f} {bst['cell_tput_mbps']/bst['k']:>10.0f} "
                   f"{g:>6.1f}x")

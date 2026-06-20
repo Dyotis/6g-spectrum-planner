@@ -18,8 +18,8 @@ from fpdf import FPDF
 
 from bands import BANDS, build_scenarios
 from radio import evaluate
-from syslevel import simulate, stats
-from mu_mimo import sweep, summarise
+from syslevel import simulate, stats, _color
+from mu_mimo import sweep, summarise, pc_ceiling_db
 
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
 BLUE = (31, 111, 235)
@@ -36,23 +36,28 @@ def _scn(band, service, ov):
     return scn
 
 
-def _gather(service, isd, bf_iso, mu_eff, rain, area, kmax, ov):
+def _gather(service, isd, bf_iso, mu_eff, rain, area, kmax, ov, pilot_reuse=0):
     """Run every analysis for all three bands. Returns a dict of lists."""
     bands, cover, mu = [], [], []
+    pc = pc_ceiling_db(pilot_reuse)
+    map_key = "upper6GHz" if "upper6GHz" in BANDS else next(iter(BANDS))
+    mp = None
     for key in BANDS:
         scn = _scn(key, service, ov)
         bands.append(evaluate(scn, deploy_area_km2=area))
-        _sites, _heat, centre, _span = simulate(scn, isd, grid=61, bf_isolation_db=bf_iso)
+        sites, heat, centre, span = simulate(scn, isd, grid=61, bf_isolation_db=bf_iso)
+        if key == map_key:
+            mp = {"sites": sites, "heat": heat, "span": span, "name": scn.name}
         st = stats(scn, centre)
         st["band"] = BANDS[key]["label"]
         cover.append(st)
-        rows = sweep(scn, centre, kmax, mu_eff)
+        rows = sweep(scn, centre, kmax, mu_eff, pc)
         su, best, gain, per_user = summarise(scn, rows)
         mu.append({"band": BANDS[key]["label"], "M": scn.n_elements,
                    "su_gbps": su["cell_tput_mbps"] / 1000,
                    "mu_gbps": best["cell_tput_mbps"] / 1000,
                    "best_k": best["k"], "gain": gain, "per_user": per_user})
-    return {"bands": bands, "cover": cover, "mu": mu}
+    return {"bands": bands, "cover": cover, "mu": mu, "map": mp}
 
 
 # -------------------------------------------------------------------- PDF
@@ -138,16 +143,56 @@ def _table(pdf, headers, rows, widths):
         fill = not fill
 
 
+def _heatmap(pdf, x, y, size, heat, span, sites, title):
+    """Draw a native SINR heatmap (grid of coloured cells) at (x,y), side=size mm."""
+    grid = max(1, int(round(len(heat) ** 0.5)))
+    cell = size / grid
+    smin, smax = -10.0, 30.0
+
+    def sx(ux):
+        return x + size * (ux + span) / (2 * span)
+
+    def sy(uy):
+        return y + size * (1 - (uy + span) / (2 * span))
+
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_xy(x, y - 6)
+    pdf.cell(size, 5, title)
+    for (ux, uy, sinr, _s) in heat:
+        r, g, b = _color((sinr - smin) / (smax - smin))
+        pdf.set_fill_color(r, g, b)
+        pdf.rect(sx(ux) - cell / 2, sy(uy) - cell / 2, cell + 0.25, cell + 0.25, style="F")
+    pdf.set_draw_color(0, 0, 0)
+    pdf.set_line_width(0.2)
+    for (sxx, syy) in sites:
+        pdf.set_fill_color(255, 255, 255)
+        pdf.ellipse(sx(sxx) - 0.9, sy(syy) - 0.9, 1.8, 1.8, style="FD")
+    pdf.rect(x, y, size, size)
+
+
+def _colorbar(pdf, x, y, w, smin=-10, smax=30):
+    n = 50
+    for i in range(n):
+        r, g, b = _color(i / (n - 1))
+        pdf.set_fill_color(r, g, b)
+        pdf.rect(x + w * i / n, y, w / n + 0.3, 4, style="F")
+    pdf.set_font("Helvetica", "", 7)
+    for frac, lab in ((0.0, f"{smin:.0f}"), (0.5, f"{(smin + smax) / 2:.0f}"),
+                      (1.0, f"{smax:.0f} dB")):
+        pdf.set_xy(x + w * frac - 6, y + 4.5)
+        pdf.cell(12, 3, lab, align="C")
+
+
 def build_report_bytes(service="mobile", isd=500, bf_iso=12, mu_eff=0.75, rain=0,
                        area=1000, kmax=16, tx_power=49, elem_gain=6, ue_gain=None,
-                       penetration=None, date_str="(date not set)"):
+                       penetration=None, pilot_reuse=0, date_str="(date not set)"):
     ov = (("bs_tx_power_dbm", float(tx_power)), ("element_gain_dbi", float(elem_gain)),
           ("rain_rate_mmph", float(rain)))
     if ue_gain is not None:
         ov += (("ue_gain_dbi", float(ue_gain)),)
     if penetration is not None:
         ov += (("penetration_db", float(penetration)),)
-    d = _gather(service, isd, bf_iso, mu_eff, rain, area, kmax, ov)
+    d = _gather(service, isd, bf_iso, mu_eff, rain, area, kmax, ov, pilot_reuse)
 
     longest = max(d["bands"], key=lambda r: r["cell_range_m"])
     fastest = max(d["bands"], key=lambda r: r["rate_peak_mbps"])
@@ -170,10 +215,13 @@ def build_report_bytes(service="mobile", isd=500, bf_iso=12, mu_eff=0.75, rain=0
     pdf.set_text_color(0, 0, 0)
     pdf.ln(18)
 
+    pc = pc_ceiling_db(pilot_reuse)
+    pc_txt = f"{pc:.1f} dB (reuse {pilot_reuse:g})" if pc is not None else "off"
     pdf.set_font("Helvetica", "", 9)
     pdf.set_text_color(90, 90, 90)
     pdf.multi_cell(0, 5, f"Generated: {date_str}    Service: {service}    ISD: {isd} m    "
-                   f"bf_isolation: {bf_iso} dB    mu_eff: {mu_eff}    rain: {rain} mm/h")
+                   f"bf_isolation: {bf_iso} dB    mu_eff: {mu_eff}    "
+                   f"pilot-contam: {pc_txt}    rain: {rain} mm/h")
     pdf.set_text_color(0, 0, 0)
     pdf.ln(2)
 
@@ -227,27 +275,47 @@ def build_report_bytes(service="mobile", isd=500, bf_iso=12, mu_eff=0.75, rain=0
            [40, 24, 22, 22, 20, 24, 22])
     pdf.ln(4)
 
+    mp = d.get("map")
+    if mp:
+        pdf.add_page()
+        pdf.h2("Coverage map - downlink SINR (representative band)")
+        yy = pdf.get_y() + 6
+        _heatmap(pdf, pdf.l_margin, yy, 115, mp["heat"], mp["span"], mp["sites"],
+                 mp["name"][:52])
+        _colorbar(pdf, pdf.l_margin, yy + 115 + 5, 115)
+        pdf.set_xy(pdf.l_margin, yy + 115 + 16)
+        pdf.set_font("Helvetica", "I", 8)
+        pdf.multi_cell(0, 4, f"19-site hex network, ISD={isd} m, bf_isolation={bf_iso} dB. "
+                       "White dots = base stations. Median downlink SINR, no shadow "
+                       "fading. Colour bar in dB.")
+        pdf.ln(2)
+
     pdf.h2("Assumptions, models and caveats")
     pdf.body(
         "Models: 3GPP TR 38.901 path loss (UMa/RMa, LOS/NLOS, valid 0.5-100 GHz); "
-        "ITU-R P.676 gaseous and P.838 rain attenuation; Shannon capacity capped at "
-        "a 256-QAM link-adaptation ceiling; coherent array gain element + 10log10(N); "
-        "zero-forcing MU-MIMO (power split 1/K, array gain M -> M-K+1).\n\n"
+        "extended-range LOS (free-space + clutter margin) for long-range FWA, valid "
+        "to the radio horizon (~30 km), NOT full ITU-R P.1812; ITU-R P.676 gaseous "
+        "and P.838 rain attenuation; Shannon capacity capped at a 256-QAM ceiling; "
+        "coherent array gain element + 10log10(N); zero-forcing MU-MIMO (power split "
+        "1/K, array gain M -> M-K+1) with a pilot-contamination SINR ceiling.\n\n"
         "Calibration knobs (NOT physics constants - tune to trial measurements): "
         "bf_isolation sets how far neighbour beams are suppressed (0 = reuse-1 "
-        "pessimistic, 21 = ideal); mu_eff lumps CSI/precoding/scheduling loss.\n\n"
-        "Validity: TR 38.901 ranges are enforced (UMa 5 km, RMa 10 km); longer FWA "
-        "reach needs ITU-R P.1812/P.452 or field data. Deployment values (power, "
-        "antenna heights, penetration, margins) are industry-typical defaults; set "
-        "them to the actual trial equipment. All numbers are first-order estimates "
-        "to compare bands and plan trials - not a substitute for field measurement.")
+        "pessimistic, 21 = ideal); mu_eff lumps CSI/precoding/scheduling loss; "
+        "pilot reuse sets the contamination ceiling (lower reuse = worse).\n\n"
+        "Validity: 38.901 ranges are enforced (UMa 5 km, RMa 10 km), the ext-LOS "
+        "model to ~30 km; ranges at the cap are flagged, not extrapolated. "
+        "Deployment values (power, antenna heights, penetration, margins) are "
+        "industry-typical defaults; set them to the actual trial equipment. All "
+        "numbers are first-order estimates to compare bands and plan trials - not a "
+        "substitute for field measurement.")
 
     return bytes(pdf.output())
 
 
 def main():
+    from datetime import date
     os.makedirs(OUT_DIR, exist_ok=True)
-    data = build_report_bytes(date_str="2026-06-19")
+    data = build_report_bytes(pilot_reuse=3, date_str=date.today().isoformat())
     path = os.path.join(OUT_DIR, "6g_spectrum_report.pdf")
     with open(path, "wb") as f:
         f.write(data)

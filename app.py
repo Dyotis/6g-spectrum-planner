@@ -19,7 +19,7 @@ from bands import BANDS, build_scenarios
 from propagation import MODELS, gaseous_atten_db_per_km, rain_atten_db_per_km
 from radio import evaluate
 from syslevel import simulate, stats
-from mu_mimo import sweep, summarise
+from mu_mimo import sweep, summarise, pc_ceiling_db
 
 alt.data_transformers.disable_max_rows()
 st.set_page_config(page_title="6G Spectrum Band Planner", layout="wide")
@@ -78,31 +78,33 @@ def compute_syslevel(band_key, service, ov_items, isd, bf_iso, grid):
 
 
 @st.cache_data(show_spinner=False)
-def compute_mumimo(band_key, service, ov_items, isd, bf_iso, grid, kmax, mu_eff):
+def compute_mumimo(band_key, service, ov_items, isd, bf_iso, grid, kmax, mu_eff, pilot_reuse):
     scn = scenario_for(band_key, service, ov_items)
     _sites, _heat, centre, _span = simulate(scn, isd, grid=grid, bf_isolation_db=bf_iso)
-    rows = sweep(scn, centre, kmax, mu_eff)
+    rows = sweep(scn, centre, kmax, mu_eff, pc_ceiling_db(pilot_reuse))
     su, best, gain, per_user = summarise(scn, rows)
     return rows, su, best, gain, per_user, scn.n_elements, scn.n_layers
 
 
 @st.cache_data(show_spinner="Building PDF report…")
 def cached_report(service, isd, bf_iso, mu_eff, rain, area, kmax,
-                  tx_power, elem_gain, ue_gain, penetration, date_str):
+                  tx_power, elem_gain, ue_gain, penetration, pilot_reuse, date_str):
     from report import build_report_bytes
     return build_report_bytes(
         service=service, isd=isd, bf_iso=bf_iso, mu_eff=mu_eff, rain=rain,
         area=area, kmax=kmax, tx_power=tx_power, elem_gain=elem_gain,
-        ue_gain=ue_gain, penetration=penetration, date_str=date_str)
+        ue_gain=ue_gain, penetration=penetration, pilot_reuse=pilot_reuse,
+        date_str=date_str)
 
 
 # -------------------------------------------------------------- sidebar UI
 st.sidebar.title("6G Spectrum Band Planner")
 st.sidebar.caption("TR 38.901 + ITU-R models. Estimates, not a field trial.")
 
-service = st.sidebar.selectbox("Service", ["mobile", "fwa"],
-                               format_func=lambda s: "Mobile (UMa)" if s == "mobile"
-                               else "FWA (RMa)")
+service = st.sidebar.selectbox(
+    "Service", ["mobile", "fwa", "fwa_long"],
+    format_func=lambda s: {"mobile": "Mobile (UMa)", "fwa": "FWA (RMa)",
+                           "fwa_long": "FWA long-range (ext-LOS)"}[s])
 band_label = st.sidebar.selectbox("Band (map / MU-MIMO tabs)", list(BAND_LABELS.values()),
                                   index=1)
 band_key = LABEL_TO_KEY[band_label]
@@ -129,6 +131,8 @@ with st.sidebar.expander("⚙ Calibration knobs (tune to trial data)", expanded=
     bf_iso = st.slider("bf_isolation (dB): 0=reuse-1 … 21=ideal", 0, 21, 12, 1)
     mu_eff = st.slider("MU-MIMO efficiency", 0.4, 1.0, 0.75, 0.05)
     kmax = st.slider("Max MU layers (K)", 2, 32, 16, 1)
+    pilot_reuse = st.slider("Pilot reuse (contamination): 0=off … higher=cleaner",
+                            0, 7, 3, 1)
 
 grid = st.sidebar.select_slider("Map resolution", options=[41, 61, 81], value=61)
 
@@ -235,7 +239,7 @@ with tab_map:
 # ---- Tab 3: MU-MIMO
 with tab_mu:
     rows, su, best, gain, per_user, M, n_layers = compute_mumimo(
-        band_key, service, ov_single, isd, bf_iso, grid, kmax, mu_eff)
+        band_key, service, ov_single, isd, bf_iso, grid, kmax, mu_eff, pilot_reuse)
     at_cap = best["k"] == rows[-1]["k"]
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("SU baseline", f"{su['cell_tput_mbps']/1000:.2f} Gbps", f"K={su['k']}")
@@ -257,6 +261,10 @@ with tab_mu:
     st.altair_chart((line + rule_su + rule_mu).properties(
         height=380, title=f"MU-MIMO cell capacity vs co-scheduled streams "
         f"(M={M}) — red=SU limit, green=MU best"), width="stretch")
+    _pc = pc_ceiling_db(pilot_reuse)
+    st.caption(f"Pilot-contamination ceiling: "
+               f"{f'{_pc:.1f} dB (reuse {pilot_reuse})' if _pc else 'off'} — "
+               "caps per-stream SINR no matter how many antennas.")
     if at_cap:
         st.info(f"Capacity still rising at K={best['k']} (the layer cap). With "
                 f"M={M} antennas the cell is **MU-layer-limited**, not spatially "
@@ -283,7 +291,8 @@ with tab_rep:
     try:
         pdf_bytes = cached_report(service, isd, bf_iso, mu_eff, rain, area, kmax,
                                   float(tx_power), float(elem_gain), float(ue_gain),
-                                  float(penetration), date.today().isoformat())
+                                  float(penetration), int(pilot_reuse),
+                                  date.today().isoformat())
         pdl.download_button("⬇ Full PDF report", pdf_bytes,
                             file_name="6g_spectrum_report.pdf", mime="application/pdf",
                             width="stretch")

@@ -228,7 +228,7 @@ def cdf_svg(scn, centre_sinr, path):
 def main():
     ap = argparse.ArgumentParser(description="6G system-level multi-cell sim")
     ap.add_argument("--band", choices=list(BANDS), default="upper6GHz")
-    ap.add_argument("--service", choices=["mobile", "fwa"], default="mobile")
+    ap.add_argument("--service", choices=["mobile", "fwa", "fwa_long"], default="mobile")
     ap.add_argument("--isd", type=float, default=500.0, help="inter-site distance (m)")
     ap.add_argument("--rain", type=float, default=0.0)
     ap.add_argument("--grid", type=int, default=121, help="heatmap resolution")
