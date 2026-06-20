@@ -71,21 +71,46 @@ class TR38901:
         return max(TR38901.rma_los(d2d, fc_ghz, h_bs, h_ut, h, w), pl_nlos)
 
 
+def radio_horizon_m(h_bs, h_ut):
+    """Approximate radio LOS horizon (m): 4.12*(sqrt(h_bs)+sqrt(h_ut)) km,
+    using the 4/3-earth effective radius. ~37 km for h_bs=35 m, h_ut=10 m."""
+    return 4120.0 * (math.sqrt(h_bs) + math.sqrt(h_ut))
+
+
+def ext_los(d2d, fc_ghz, h_bs=35.0, h_ut=10.0, clutter_db=12.0):
+    """
+    Simplified extended-range LOS path loss for elevated fixed links (FWA),
+    valid well beyond TR 38.901's 10 km, where a high BS + rooftop CPE keep a
+    near-line-of-sight path out to the radio horizon.
+
+    This is NOT full ITU-R P.1812 (no terrain profile or diffraction engine):
+    it is free-space loss (ITU-R P.525) plus a fixed clutter/obstruction margin.
+    An honest first-order extension to compare bands at FWA distances the
+    38.901 RMa model is not valid for. Calibrate clutter_db to measurements.
+    """
+    d = d3d(d2d, h_bs, h_ut)
+    fspl = 20.0 * math.log10(d) + 20.0 * math.log10(fc_ghz) + 32.44778
+    return fspl + clutter_db
+
+
 # Registry so callers can pick a model by name.
 MODELS = {
     "uma_los": TR38901.uma_los,
     "uma_nlos": TR38901.uma_nlos,
     "rma_los": TR38901.rma_los,
     "rma_nlos": TR38901.rma_nlos,
+    "ext_los": ext_los,
 }
 
-# TR 38.901 stated 2-D distance validity (m). Ranges beyond these are
-# extrapolation and must be flagged, not reported as if measured.
+# Stated 2-D distance validity (m). Ranges beyond these are extrapolation and
+# must be flagged, not reported as if measured. ext_los is capped at a typical
+# FWA radio horizon (the true horizon scales with antenna heights, ~37 km here).
 MODEL_VALIDITY_M = {
     "uma_los": 5000.0,
     "uma_nlos": 5000.0,
     "rma_los": 10000.0,
     "rma_nlos": 5000.0,
+    "ext_los": 30000.0,
 }
 
 

@@ -1,18 +1,21 @@
 """
 Self-checks for the propagation/link-budget code. No external deps.
 
-Validates the TR 38.901 implementation against physics anchors so the numbers
-in the Liaison Statement can be defended:
+Validates the implementation against physics anchors so the numbers can be
+defended:
   1. UMa LOS near-in should track free-space path loss (FSPL) within ~1 dB.
   2. Path loss must be monotone increasing with distance.
   3. NLOS >= LOS at every distance.
   4. Higher frequency => higher path loss (same geometry).
   5. 128-element array gain ~= single element + 21 dB.
+  6. ext_los follows the free-space 20 dB/decade slope and is monotone.
+  7. Pilot-contamination ceiling caps high SINR but leaves low SINR ~unchanged.
 """
 
 import math
-from propagation import TR38901
+from propagation import TR38901, ext_los, d3d
 from radio import array_gain_dbi
+from mu_mimo import pc_ceiling_db, _apply_ceiling
 
 
 def fspl_db(d_m, fc_ghz):
@@ -58,6 +61,34 @@ def main():
     g = array_gain_dbi(128, 6.0)
     ok &= check(f"128-elem array gain ~ +21 dB (={g:.1f} dBi)",
                 abs(g - (6.0 + 21.07)) < 0.3)
+
+    # 6a. ext_los follows the free-space 20 dB/decade slope (10x distance => +20 dB)
+    slope = ext_los(2000.0, 7.75) - ext_los(200.0, 7.75)
+    ok &= check(f"ext_los free-space slope ~20 dB/decade (={slope:.1f} dB)",
+                abs(slope - 20.0) < 0.5)
+
+    # 6b. ext_los is monotone increasing
+    prev, mono2 = -1e9, True
+    for d in range(50, 30000, 250):
+        v = ext_los(d, 7.75)
+        mono2 &= v >= prev
+        prev = v
+    ok &= check("ext_los monotone increasing with distance", mono2)
+
+    # 6c. ext_los = FSPL(d3d) + clutter_db (12 dB default)
+    diff = ext_los(3000.0, 6.775) - fspl_db(d3d(3000.0, 35.0, 10.0), 6.775)
+    ok &= check(f"ext_los = FSPL + 12 dB clutter (diff={diff:.1f})",
+                abs(diff - 12.0) < 0.1)
+
+    # 7a. pilot reuse: more reuse => higher (cleaner) ceiling; 0 disables
+    ok &= check("pilot ceiling rises with reuse; reuse=0 disables",
+                pc_ceiling_db(3) > pc_ceiling_db(1) and pc_ceiling_db(0) is None)
+
+    # 7b. ceiling caps high SINR (40 dB -> ~ceiling) but spares low SINR
+    capped = _apply_ceiling(40.0, 15.0)
+    spared = _apply_ceiling(-10.0, 15.0)
+    ok &= check(f"ceiling caps high SINR (40->{capped:.1f}<15) & spares low "
+                f"(-10->{spared:.1f})", capped < 15.0 and abs(spared - (-10.0)) < 0.5)
 
     print("\nALL PASS" if ok else "\nSOME CHECKS FAILED")
     return 0 if ok else 1

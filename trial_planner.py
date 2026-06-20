@@ -63,8 +63,8 @@ def print_table(title, rows):
         ]
         print("".join(c.ljust(w) for c, w in zip(cells, widths)))
     if any(r["range_capped_at_model_validity"] for r in rows):
-        print("  * range capped at TR 38.901 model validity limit "
-              "(true reach is larger; needs a longer-range model / field trial)")
+        print("  * range capped at the model validity / radio-horizon limit "
+              "(true reach may be larger; calibrate or use field data)")
     if rows and "sites_for_area" in rows[0]:
         print(f"\nSites to cover {rows[0]['deploy_area_km2']:.0f} km^2:")
         for r in rows:
@@ -202,7 +202,7 @@ def range_bar_svg(rows, path, title):
 
 def main():
     ap = argparse.ArgumentParser(description="6G spectrum band planner")
-    ap.add_argument("--service", choices=["mobile", "fwa", "both"],
+    ap.add_argument("--service", choices=["mobile", "fwa", "fwa_long", "both"],
                     default="both")
     ap.add_argument("--rain", type=float, default=0.0,
                     help="rain rate mm/h (ITU-R P.838 fade study)")

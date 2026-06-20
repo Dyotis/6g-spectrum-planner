@@ -51,9 +51,12 @@ impractical.
 - **System-level coverage** — drop a 19-site hex network, compute per-user SINR
   with real inter-cell interference, render an interactive **SINR heatmap + CDF**.
 - **MU-MIMO cell capacity** — zero-forcing massive-MIMO model showing the
-  capacity-vs-streams trade-off and the multi-user gain over single-user MIMO.
+  capacity-vs-streams trade-off and the multi-user gain over single-user MIMO,
+  including a tunable **pilot-contamination** SINR ceiling.
+- **Long-range FWA** — an extended LOS model (free-space + clutter, valid to the
+  radio horizon) so fixed-wireless bands can be compared past the 10 km RMa cap.
 - **Interactive GUI** (Streamlit) — sliders for every parameter, live charts, KPI
-  tiles, and a one-click **PDF report** export.
+  tiles, and a one-click **PDF report** (with an embedded SINR heatmap).
 - **Self-tests** — the propagation code is checked against free-space path loss
   (matches within 0.2 dB) and the multi-cell SINR against textbook distributions.
 
@@ -64,19 +67,22 @@ Every formula traces to a published source — nothing is invented:
 | Component | Model | Reference |
 |-----------|-------|-----------|
 | Path loss (UMa/RMa, LOS/NLOS) | exact formulas, 0.5–100 GHz | **3GPP TR 38.901** |
+| Extended LOS (long-range FWA) | free-space + clutter margin, to horizon | **ITU-R P.525** (simplified) |
 | Rain attenuation | γ = k·R^α | **ITU-R P.838** |
 | Gaseous attenuation | simplified (negligible < 10 GHz) | **ITU-R P.676** |
 | Capacity | log₂(1+SINR), capped at a 256-QAM ceiling | **Shannon–Hartley** |
 | Array / beamforming gain | element + 10·log₁₀(N) | array theory |
-| MU-MIMO | zero-forcing: power split 1/K, gain M→M−K+1 | massive-MIMO theory |
+| MU-MIMO + pilot contamination | ZF power split 1/K, gain M→M−K+1, SINR ceiling | massive-MIMO theory (Marzetta) |
 | Noise floor | −174 dBm/Hz + 10·log₁₀(BW) + NF | Johnson–Nyquist |
 
 **Honest caveats (please read before quoting any number):**
 - It is a **first-order analytical model**, not link-level or ray-traced.
 - It is validated against **other models**, not field measurements — i.e.
   internally consistent, not proven against reality.
-- TR 38.901 distance validity is **enforced and flagged** (UMa 5 km, RMa 10 km);
-  longer-range FWA needs ITU-R P.1812/P.452 or measured data.
+- Distance validity is **enforced and flagged** (UMa 5 km, RMa 10 km, ext-LOS
+  ~30 km horizon); ranges at the cap are flagged, never silently extrapolated.
+  The ext-LOS model is a free-space + clutter approximation, **not** full
+  ITU-R P.1812 (no terrain/diffraction engine).
 - Two parameters dominate the results and are **calibration knobs, not physics
   constants** — see below.
 
@@ -86,6 +92,8 @@ Every formula traces to a published source — nothing is invented:
 |------|---------|---------|
 | `bf_isolation` | how far neighbour beams are suppressed (0 dB = full reuse-1 / pessimistic, 21 dB = ideal element-gain bound) | 12 dB |
 | `mu_eff` | MU-MIMO efficiency lumping CSI / precoding / scheduling loss | 0.75 |
+| `pilot_reuse` | pilot reuse factor setting the contamination SINR ceiling (0 = off, higher = cleaner) | 3 |
+| `clutter_db` | obstruction margin in the long-range FWA ext-LOS model | 12 dB |
 
 Calibrate these against measurements before using the absolute numbers. Until
 then, treat outputs as **relative band comparisons**, which are far more robust
@@ -103,11 +111,12 @@ streamlit run app.py            # opens the GUI in your browser
 Command-line, no install needed for the core (pure standard library):
 
 ```bash
-python trial_planner.py --area 1000        # band comparison table + charts
-python syslevel.py --band upper6GHz --isd 500   # multi-cell SINR map + CDF
-python mu_mimo.py  --band upper6GHz --compare    # MU-MIMO cell capacity
-python report.py                            # -> output/6g_spectrum_report.pdf
-python selftest.py                          # validate the physics
+python trial_planner.py --area 1000               # band comparison table + charts
+python trial_planner.py --service fwa_long        # long-range FWA (extended LOS)
+python syslevel.py --band upper6GHz --isd 500     # multi-cell SINR map + CDF
+python mu_mimo.py  --band upper6GHz --pilot-reuse 3 --compare   # MU-MIMO + pilot contamination
+python report.py                                  # -> output/6g_spectrum_report.pdf
+python selftest.py                                # validate the physics
 ```
 
 ## Deploy to Streamlit Community Cloud (free)
@@ -137,12 +146,19 @@ selftest.py      physics anchors (FSPL, monotonicity, NLOS ≥ LOS)
 Dependencies: the **core CLI is pure standard library**. The GUI needs
 `streamlit` (+pandas/altair); the PDF needs `fpdf2`. All in `requirements.txt`.
 
+## Changelog
+
+**v1.1** — long-range FWA (extended-LOS model, `--service fwa_long`),
+MU-MIMO pilot-contamination ceiling (`pilot_reuse`), and an embedded SINR
+heatmap in the PDF report. All three were the v1.0 roadmap items.
+
 ## Roadmap
 
-- Embed the SINR heatmap image into the PDF report.
-- Longer-range FWA via ITU-R P.1812 (beyond TR 38.901's 10 km validity).
-- MU-MIMO pilot contamination across cells.
-- Optional ML spectrum-occupancy predictor.
+- Optional ML spectrum-occupancy predictor (cognitive-radio brain).
+- Full ITU-R P.1812 terrain/diffraction engine for FWA (the current ext-LOS
+  model is a free-space + clutter approximation).
+- Pilot contamination derived from the actual reuse geometry (currently a
+  tunable ceiling from the reuse factor).
 
 ## Contributing
 
